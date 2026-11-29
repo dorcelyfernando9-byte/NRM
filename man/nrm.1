@@ -1,0 +1,157 @@
+.TH NRM 1 "2026" "Nova Runtime Manager 0.4.0" "User Commands"
+.SH NAME
+nrm \- Nova Runtime Manager: ultra-fast universal toolchain & project manager
+.SH SYNOPSIS
+.B nrm
+\fICOMMAND\fR [\fIARGUMENTS\fR]
+.SH DESCRIPTION
+\fBnrm\fR (Nova Runtime Manager) manages programming language runtimes (Go, Rust, Node.js, Bun, Python and more) with per-directory version isolation, a live neon progress bar, GitHub language discovery, and a built-in task runner.
+.PP
+It is a single static binary (no shims, 0 ms PATH overhead) written in pure Go.
+.SH COMMANDS
+.TP
+.B init
+Create \fInrm.toml\fR in the current directory, auto-detecting runtimes from go.mod, Cargo.toml, package.json, and pyproject.toml.
+.TP
+.B install [\fItool@ver\fR|\fIowner/repo\fR[@tag] ...]
+Install all pinned runtimes in parallel with a neon gradient progress bar.
+Prints total MB downloaded and average speed on completion.
+.TP
+.B use [\-\-global | \-\-dir \fIpath\fR] \fItool@ver\fR [...]
+Pin a runtime version for a specific directory (default: current) or globally.
+Supports constraints: \fIlatest\fR, \fIlts\fR, \fI^1.24\fR, \fI~22.0\fR.
+.TP
+.B upgrade [\fItool\fR ...]
+Upgrade pinned runtimes to the latest stable upstream version.
+.TP
+.B outdated
+Show which pinned runtimes have newer versions available.
+.TP
+.B discover [\fIquery\fR] [\-\-topic \fItopic\fR]
+Search GitHub repositories by topic (default: \fIprogramming-language\fR).
+.TP
+.B get \fIowner/repo\fR[@tag]
+Fetch the GitHub Release for \fIowner/repo\fR, auto-match the asset for the
+host OS/Arch/libc, and install it.
+.TP
+.B ui
+Launch the interactive terminal TUI: GitHub tab, Runtimes tab, Tasks tab.
+Navigate with arrow keys, \fI/\fR to search, \fIEnter\fR to act, \fIq\fR to quit.
+.TP
+.B run \fItask\fR [\fIargs\fR]
+Run a named task from \fInrm.toml\fR, resolving dependencies (DAG).
+.TP
+.B exec \-\- \fIcommand\fR [\fIargs\fR]
+Execute a command inside the isolated per-directory runtime environment.
+.TP
+.B list
+Show all installed runtimes with active/installed status.
+.TP
+.B env [\-\-shell \fIbash\fR|\fIzsh\fR|\fIfish\fR]
+Print shell export statements for the active runtime environment.
+.TP
+.B hook \fIbash\fR|\fIzsh\fR|\fIfish\fR
+Print a shell prompt hook for automatic per-directory runtime activation.
+.TP
+.B which \fIbinary\fR
+Show the resolved path to a binary in the active nrm environment.
+.TP
+.B where \fItool\fR[@ver]
+Show the installation directory of a runtime.
+.TP
+.B uninstall \fItool@ver\fR
+Remove an installed runtime version.
+.TP
+.B prune
+Free disk space by removing the download cache (\fI~/.nrm/cache\fR).
+.TP
+.B sysinfo
+Display OS, architecture, libc, CPUs, shell and NRM_HOME.
+.TP
+.B doctor
+Diagnose manifest, lockfile, and runtime health; auto-installs missing runtimes.
+.TP
+.B plugins
+List built-in and custom declarative plugins.
+.TP
+.B completion \fIbash\fR|\fIzsh\fR|\fIfish\fR
+Generate shell tab-completion script.
+.TP
+.B version
+Print the nrm version and platform.
+.SH CONFIGURATION
+\fInrm.toml\fR is the per-directory (or global) manifest:
+.PP
+.nf
+[project]
+name = "my-app"
+
+[tools]
+go     = "latest"
+node   = "lts"
+rust   = "^1.80"
+
+[env]
+APP_ENV = "development"
+
+[tasks]
+test = "go test ./..."
+
+[tasks.build]
+desc    = "Build release binary"
+cmd     = "go build -o bin/app ./cmd/app"
+depends = ["test"]
+
+[plugins.zig]
+desc    = "Zig compiler"
+url     = "https://ziglang.org/download/{{version}}/zig-{{os}}-{{arch}}-{{version}}.{{ext}}"
+archive = "tar.gz"
+bin_dir = "."
+.fi
+.SH ENVIRONMENT
+.TP
+.B NRM_HOME
+Override the default data directory (default: \fI~/.nrm\fR).
+.TP
+.B GITHUB_TOKEN
+GitHub personal access token for higher API rate limits.
+.TP
+.B NO_COLOR
+Disable ANSI color output.
+.SH FILES
+.TP
+\fI~/.nrm/\fR
+Global NRM data directory (toolchains, cache, plugins, shims).
+.TP
+\fInrm.toml\fR
+Per-directory project manifest.
+.TP
+\fInrm.lock\fR
+Reproducible lockfile with exact URLs and SHA256 checksums.
+.SH EXAMPLES
+.nf
+# Interactive TUI with GitHub language discovery
+nrm ui
+
+# Discover Zig on GitHub and install the matching release
+nrm discover zig
+nrm get ziglang/zig
+
+# Pin different Go versions per directory
+nrm use --dir ./api go@1.22.0
+nrm use --dir ./tools go@latest
+
+# Check for upgrades
+nrm outdated
+nrm upgrade
+.fi
+.SH SHELL INTEGRATION
+.nf
+# Add to ~/.bashrc or ~/.zshrc:
+eval "$(nrm hook bash)"   # auto-activates nrm.toml on cd
+source <(nrm completion bash)
+.fi
+.SH SEE ALSO
+\fBgo\fR(1), \fBnode\fR(1), \fBcargo\fR(1)
+.SH AUTHOR
+Nova Runtime Manager contributors.
