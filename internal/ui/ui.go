@@ -58,13 +58,13 @@ func (p *Printer) NeonGradient(s string) string {
 		return s
 	}
 	neonPalette := [][3]int{
-		{255, 0, 80},   // neon red
-		{255, 100, 0},  // neon orange
-		{255, 230, 0},  // neon yellow
-		{0, 255, 80},   // neon green
-		{0, 230, 255},  // neon cyan
-		{0, 100, 255},  // neon blue
-		{180, 0, 255},  // neon purple
+		{255, 0, 80},  // neon red
+		{255, 100, 0}, // neon orange
+		{255, 230, 0}, // neon yellow
+		{0, 255, 80},  // neon green
+		{0, 230, 255}, // neon cyan
+		{0, 100, 255}, // neon blue
+		{180, 0, 255}, // neon purple
 	}
 	runes := []rune(s)
 	var b strings.Builder

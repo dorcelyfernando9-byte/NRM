@@ -42,7 +42,15 @@ func (r *Runner) Run(ctx context.Context, name string, extraArgs []string) error
 			r.UI.Info("Running %s: %s", r.UI.Bold(taskName), r.UI.Dim(cmdLine))
 		}
 
-		if err := r.execCommand(ctx, cmdLine, spec.Dir); err != nil {
+		if strings.EqualFold(spec.Runtime, "lua") {
+			var taskExtra []string
+			if i == len(order)-1 {
+				taskExtra = extraArgs
+			}
+			if err := r.execLuaTask(ctx, spec.Cmd, spec.Dir, taskExtra); err != nil {
+				return fmt.Errorf("task %q (lua) failed: %w", taskName, err)
+			}
+		} else if err := r.execCommand(ctx, cmdLine, spec.Dir); err != nil {
 			return fmt.Errorf("task %q failed: %w", taskName, err)
 		}
 	}
@@ -100,4 +108,24 @@ func (r *Runner) execCommand(ctx context.Context, cmdLine, relDir string) error 
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
 	return cmd.Run()
+}
+
+func (r *Runner) execLuaTask(ctx context.Context, cmdLine, relDir string, extraArgs []string) error {
+	luaBin, err := FindLuaBinary(r.Environ)
+	if err != nil {
+		return err
+	}
+	workDir := r.ProjectRoot
+	if relDir != "" {
+		workDir = filepath.Join(r.ProjectRoot, relDir)
+	}
+	trimmed := strings.TrimSpace(cmdLine)
+	if strings.HasSuffix(trimmed, ".lua") {
+		scriptPath := trimmed
+		if !filepath.IsAbs(scriptPath) {
+			scriptPath = filepath.Join(workDir, scriptPath)
+		}
+		return RunLuaScript(ctx, luaBin, workDir, r.Environ, scriptPath, extraArgs)
+	}
+	return RunLuaCode(ctx, luaBin, workDir, r.Environ, trimmed, extraArgs)
 }

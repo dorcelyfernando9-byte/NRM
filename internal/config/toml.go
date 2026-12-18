@@ -143,7 +143,10 @@ func parseTOMLValue(raw string) (any, error) {
 	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
 		return n, nil
 	}
-	return nil, fmt.Errorf("unsupported value %q", raw)
+	if f, err := strconv.ParseFloat(raw, 64); err == nil {
+		return f, nil
+	}
+	return nil, fmt.Errorf("unsupported value %q (expected string, number, bool or array)", raw)
 }
 
 func splitArrayItems(s string) []string {

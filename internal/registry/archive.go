@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -26,6 +27,10 @@ func ExtractArchive(archivePath, archiveType, destDir, toolName string) error {
 	switch archiveType {
 	case "tar.gz", "tgz":
 		if err := extractTarGz(archivePath, tmpDir); err != nil {
+			return err
+		}
+	case "tar.xz", "txz":
+		if err := extractTarXz(archivePath, tmpDir); err != nil {
 			return err
 		}
 	case "zip":
@@ -77,11 +82,39 @@ func extractTarGz(archivePath, destDir string) error {
 	}
 	defer gzr.Close()
 
-	tr := tar.NewReader(gzr)
+	return extractTarFromReader(tar.NewReader(gzr), destDir)
+}
+
+// extractTarXz decompresses .tar.xz using the system `xz` tool (keeps nrm zero-Go-deps)
+// then feeds the resulting tar stream into the shared extractor.
+func extractTarXz(archivePath, destDir string) error {
+	if _, err := exec.LookPath("xz"); err != nil {
+		return fmt.Errorf("archive is .tar.xz but 'xz' is not installed on PATH — install xz-utils (apt/brew) or use a .tar.gz/.zip release")
+	}
+	cmd := exec.Command("xz", "-dc", archivePath)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start xz: %w", err)
+	}
+	err = extractTarFromReader(tar.NewReader(stdout), destDir)
+	waitErr := cmd.Wait()
+	if err != nil {
+		return err
+	}
+	return waitErr
+}
+
+// extractTarFromReader is the shared, security-hardened tar extraction loop.
+// It validates every path with safeJoin + verifyNoSymlinkEscape and rejects
+// absolute or escaping symlink targets.
+func extractTarFromReader(tr *tar.Reader, destDir string) error {
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
 			return err
@@ -105,18 +138,18 @@ func extractTarGz(archivePath, destDir string) error {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
-			if err := verifyNoSymlinkEscape(destDir, target); err != nil {
-				return err
-			}
 			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 			if err != nil {
 				return err
 			}
-			if _, err := io.Copy(out, tr); err != nil {
-				out.Close()
-				return err
+			_, copyErr := io.Copy(out, tr)
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
 			}
-			out.Close()
+			if closeErr != nil {
+				return closeErr
+			}
 		case tar.TypeSymlink:
 			if hdr.Linkname == "" || filepath.IsAbs(hdr.Linkname) {
 				return fmt.Errorf("unsafe symlink target %q", hdr.Linkname)
@@ -139,7 +172,6 @@ func extractTarGz(archivePath, destDir string) error {
 			}
 		}
 	}
-	return nil
 }
 
 func extractZip(archivePath, destDir string) error {

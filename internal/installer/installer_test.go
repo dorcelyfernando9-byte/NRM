@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"nrm/internal/config"
+	"nrm/internal/firewall"
 	"nrm/internal/registry"
 	"nrm/internal/ui"
 )
@@ -54,6 +55,7 @@ func TestInstallAllParallelAndCached(t *testing.T) {
 	}
 
 	inst := New(paths, ui.New())
+	inst.Firewall = firewall.Permissive()
 	arts := []registry.Artifact{
 		{
 			Tool:        "hello",

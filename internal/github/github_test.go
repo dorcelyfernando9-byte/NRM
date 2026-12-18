@@ -83,6 +83,7 @@ func TestGitHubEdgeCasesAndErrors(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient()
+	client.Token = "" // ignore any GITHUB_TOKEN in the host environment
 	client.BaseURL = srv.URL
 
 	// Specific tag + raw binary

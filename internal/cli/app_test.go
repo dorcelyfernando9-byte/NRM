@@ -35,6 +35,19 @@ func newTestApp(t *testing.T, home string) (*App, *bytes.Buffer, *bytes.Buffer) 
 	return app, &outBuf, &errBuf
 }
 
+// markInstalled fakes an installed toolchain so tests never touch the network.
+func markInstalled(t *testing.T, home, tool, ver string) string {
+	t.Helper()
+	dir := filepath.Join(home, "toolchains", tool, ver)
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".nrm-ok"), []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "bin")
+}
+
 func TestPerDirectoryVersionIsolation(t *testing.T) {
 	home := t.TempDir()
 	// Create fake installed toolchains for go@1.22.0, go@1.27.3, and global node@22.12.0
@@ -142,6 +155,7 @@ func TestCLISubcommandsAndErrors(t *testing.T) {
 	}
 
 	out.Reset()
+	markInstalled(t, home, "go", "1.27.3") // init pins go@1.27.3; avoid auto-install
 	if code := app.Execute(context.Background(), []string{"run", "hello"}); code != 0 {
 		t.Fatalf("run hello failed: %s", errOut.String())
 	}
@@ -259,12 +273,13 @@ func TestCLIEdgeCasesAndSubcommands(t *testing.T) {
 		t.Fatalf("expected duplicate init to fail")
 	}
 
-	// list, plugins, doctor (doctor now auto-installs, so only fail if truly broken)
-	for _, sub := range []string{"list", "plugins", "doctor"} {
+	// list and plugins never need the network.
+	for _, sub := range []string{"list", "plugins"} {
 		out.Reset()
 		errOut.Reset()
-		// doctor may succeed now due to auto-install attempt (network off in test → may fail or warn but not panic)
-		app.Execute(context.Background(), []string{sub})
+		if code := app.Execute(context.Background(), []string{sub}); code != 0 {
+			t.Fatalf("%s failed: %s", sub, errOut.String())
+		}
 	}
 
 	// Invalid hook / completion / which / where / uninstall errors
@@ -282,10 +297,7 @@ func TestCLIEdgeCasesAndSubcommands(t *testing.T) {
 	}
 
 	// exec -- runs with isolated tool on PATH
-	binDir := filepath.Join(home, "toolchains", "go", "1.27.3", "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	binDir := markInstalled(t, home, "go", "1.27.3")
 	marker := filepath.Join(proj, "exec-ok.txt")
 	fakeTool := filepath.Join(binDir, "my-isolated-tool")
 	if err := os.WriteFile(fakeTool, []byte("#!/bin/sh\necho ok > "+marker+"\n"), 0o755); err != nil {
@@ -298,10 +310,7 @@ func TestCLIEdgeCasesAndSubcommands(t *testing.T) {
 		t.Fatalf("expected isolated tool to run via exec: %v", err)
 	}
 
-	// doctor succeeds once runtime is present (.nrm-ok marker)
-	if err := os.WriteFile(filepath.Join(home, "toolchains", "go", "1.27.3", ".nrm-ok"), []byte("ok\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// doctor succeeds once runtime is present (.nrm-ok marker, created above)
 	out.Reset()
 	errOut.Reset()
 	if code := app.Execute(context.Background(), []string{"doctor"}); code != 0 {

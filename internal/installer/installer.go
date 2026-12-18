@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
+	"nrm/internal/builder"
 	"nrm/internal/config"
+	"nrm/internal/firewall"
 	"nrm/internal/registry"
 	"nrm/internal/ui"
 )
@@ -28,10 +31,11 @@ type Result struct {
 
 // Installer handles parallel toolchain downloads, SHA256 verification, and deduplicated caching.
 type Installer struct {
-	Paths   config.Paths
-	Client  *http.Client
-	UI      *ui.Printer
-	Session *ui.DownloadSession
+	Paths    config.Paths
+	Client   *http.Client
+	UI       *ui.Printer
+	Session  *ui.DownloadSession
+	Firewall *firewall.Policy
 	// per-destDir and per-cacheKey serialization
 	destMu  sync.Map // map[destDir]*sync.Mutex
 	cacheMu sync.Map // map[cacheKey]*sync.Mutex
@@ -40,10 +44,11 @@ type Installer struct {
 // New creates an Installer with sensible HTTP timeouts.
 func New(paths config.Paths, printer *ui.Printer) *Installer {
 	return &Installer{
-		Paths:   paths,
-		Client:  &http.Client{Timeout: 30 * time.Minute},
-		UI:      printer,
-		Session: ui.NewDownloadSession(),
+		Paths:    paths,
+		Client:   &http.Client{Timeout: 30 * time.Minute},
+		UI:       printer,
+		Session:  ui.NewDownloadSession(),
+		Firewall: firewall.Default(),
 	}
 }
 
@@ -189,6 +194,22 @@ func (in *Installer) installOne(ctx context.Context, art registry.Artifact, expe
 		return Result{}, fmt.Errorf("extract %s@%s: %w", art.Tool, art.Version, err)
 	}
 
+	if art.BuildKind != "" {
+		spec := builder.Spec{
+			Kind:    art.BuildKind,
+			Tool:    art.Tool,
+			Version: art.Version,
+			GOOS:    runtime.GOOS,
+		}
+		if err := builder.Build(ctx, destDir, spec, in.UI); err != nil {
+			return Result{}, fmt.Errorf("build %s@%s: %w", art.Tool, art.Version, err)
+		}
+	}
+
+	if art.SourceBuildHint != "" && in.UI != nil {
+		in.UI.Warn("%s@%s: %s", art.Tool, art.Version, art.SourceBuildHint)
+	}
+
 	if err := os.WriteFile(marker, []byte(actualSHA+"\n"), 0o644); err != nil {
 		return Result{}, err
 	}
@@ -204,11 +225,43 @@ func (in *Installer) installOne(ctx context.Context, art registry.Artifact, expe
 
 // download fetches url to dest with a live neon progress bar and returns (sha256hex, bytes, error).
 func (in *Installer) download(ctx context.Context, url, dest, label string) (string, int64, error) {
+	const maxAttempts = 3
+	var lastErr error
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		sum, n, err := in.downloadOnce(ctx, url, dest, label)
+		if err == nil {
+			return sum, n, nil
+		}
+		lastErr = err
+		// Don't retry on context cancellation or permanent client errors
+		if ctx.Err() != nil {
+			return "", 0, err
+		}
+		if attempt < maxAttempts {
+			backoff := time.Duration(attempt*attempt) * time.Second
+			if in.UI != nil {
+				in.UI.Warn("Download failed (attempt %d/%d): %v — retrying in %s", attempt, maxAttempts, err, backoff)
+			}
+			select {
+			case <-ctx.Done():
+				return "", 0, ctx.Err()
+			case <-time.After(backoff):
+			}
+		}
+	}
+	return "", 0, fmt.Errorf("download failed after %d attempts: %w", maxAttempts, lastErr)
+}
+
+func (in *Installer) downloadOnce(ctx context.Context, url, dest, label string) (string, int64, error) {
+	if err := in.Firewall.CheckURL(url); err != nil {
+		return "", 0, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", 0, err
 	}
-	req.Header.Set("User-Agent", "nrm-nova-runtime-manager/0.4")
+	req.Header.Set("User-Agent", "nrm-nova-runtime-manager/0.5")
 
 	resp, err := in.Client.Do(req)
 	if err != nil {

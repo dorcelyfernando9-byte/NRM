@@ -28,6 +28,7 @@ type TaskSpec struct {
 	Desc    string
 	Depends []string
 	Dir     string
+	Runtime string // optional: "lua" to run via nrm's Lua runner
 }
 
 // PluginSpec defines a custom declarative language/tool plugin in [plugins.<name>].
@@ -50,11 +51,11 @@ type LockEntry struct {
 
 // Paths holds nrm's global directory layout (~/.nrm by default or $NRM_HOME).
 type Paths struct {
-	Home      string
+	Home       string
 	Toolchains string
-	Cache     string
-	Plugins   string
-	Shims     string
+	Cache      string
+	Plugins    string
+	Shims      string
 }
 
 // DefaultPaths resolves $NRM_HOME or ~/.nrm.
@@ -162,6 +163,9 @@ func LoadProject(path string) (*ProjectConfig, error) {
 			if v, ok := kv["dir"].(string); ok {
 				spec.Dir = v
 			}
+			if v, ok := kv["runtime"].(string); ok {
+				spec.Runtime = v
+			}
 			if v, ok := kv["depends"].([]string); ok {
 				spec.Depends = v
 			}
@@ -180,6 +184,8 @@ func LoadProject(path string) (*ProjectConfig, error) {
 				spec.ArchiveType = v
 			}
 			if v, ok := kv["desc"].(string); ok {
+				spec.Description = v
+			} else if v, ok := kv["description"].(string); ok {
 				spec.Description = v
 			}
 			cfg.Plugins[pluginName] = spec
@@ -223,7 +229,7 @@ func SaveProject(path string, cfg *ProjectConfig) error {
 		var detailed []string
 		for _, k := range taskNames {
 			t := cfg.Tasks[k]
-			if t.Desc == "" && len(t.Depends) == 0 && t.Dir == "" {
+			if t.Desc == "" && len(t.Depends) == 0 && t.Dir == "" && t.Runtime == "" {
 				simple = append(simple, k)
 			} else {
 				detailed = append(detailed, k)
@@ -247,12 +253,41 @@ func SaveProject(path string, cfg *ProjectConfig) error {
 			if t.Dir != "" {
 				b.WriteString(fmt.Sprintf("dir = %s\n", QuoteTOML(t.Dir)))
 			}
+			if t.Runtime != "" {
+				b.WriteString(fmt.Sprintf("runtime = %s\n", QuoteTOML(t.Runtime)))
+			}
 			if len(t.Depends) > 0 {
 				quoted := make([]string, len(t.Depends))
 				for i, d := range t.Depends {
 					quoted[i] = QuoteTOML(d)
 				}
 				b.WriteString(fmt.Sprintf("depends = [%s]\n", strings.Join(quoted, ", ")))
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	// Preserve [plugins.*] sections
+	if len(cfg.Plugins) > 0 {
+		var names []string
+		for k := range cfg.Plugins {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			p := cfg.Plugins[name]
+			b.WriteString(fmt.Sprintf("[plugins.%s]\n", name))
+			if p.Description != "" {
+				b.WriteString(fmt.Sprintf("desc = %s\n", QuoteTOML(p.Description)))
+			}
+			if p.URLTemplate != "" {
+				b.WriteString(fmt.Sprintf("url = %s\n", QuoteTOML(p.URLTemplate)))
+			}
+			if p.BinDir != "" && p.BinDir != "bin" {
+				b.WriteString(fmt.Sprintf("bin_dir = %s\n", QuoteTOML(p.BinDir)))
+			}
+			if p.ArchiveType != "" && p.ArchiveType != "tar.gz" {
+				b.WriteString(fmt.Sprintf("archive = %s\n", QuoteTOML(p.ArchiveType)))
 			}
 			b.WriteString("\n")
 		}

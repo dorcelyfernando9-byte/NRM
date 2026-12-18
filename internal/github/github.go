@@ -163,22 +163,45 @@ func (c *Client) getJSON(ctx context.Context, endpoint string, out any) error {
 		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "nrm-nova-runtime-manager/0.2")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "nrm-nova-runtime-manager/0.5")
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("GitHub request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		return fmt.Errorf("GitHub API rate limit or access denied (HTTP %d); set GITHUB_TOKEN to increase limits", resp.StatusCode)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("GitHub API error: HTTP %d on %s", resp.StatusCode, endpoint)
+	switch resp.StatusCode {
+	case http.StatusOK:
+		// ok
+	case http.StatusNotFound:
+		return fmt.Errorf("GitHub resource not found (HTTP 404).\n  → Check that the repository/tag exists and is public, or set GITHUB_TOKEN with 'repo' scope for private repos")
+	case http.StatusUnauthorized:
+		return fmt.Errorf("GitHub authentication failed (HTTP 401).\n  → Your GITHUB_TOKEN is invalid or expired. Generate a new one at https://github.com/settings/tokens")
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		remaining := resp.Header.Get("X-RateLimit-Remaining")
+		reset := resp.Header.Get("X-RateLimit-Reset")
+		msg := fmt.Sprintf("GitHub API rate limit or access denied (HTTP %d)", resp.StatusCode)
+		if remaining != "" {
+			msg += fmt.Sprintf(" — remaining: %s", remaining)
+		}
+		if reset != "" {
+			msg += fmt.Sprintf(", resets at unix %s", reset)
+		}
+		if c.Token == "" {
+			msg += "\n  → Set GITHUB_TOKEN (classic token with public_repo or fine-grained with Contents: Read) to raise limits from 60 to 5000 req/h"
+		} else {
+			msg += "\n  → Token present but still denied. For private repos ensure the token has 'repo' (classic) or Contents: Read (fine-grained)"
+		}
+		return fmt.Errorf("%s", msg)
+	default:
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("GitHub API error: HTTP %d on %s", resp.StatusCode, endpoint)
+		}
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
